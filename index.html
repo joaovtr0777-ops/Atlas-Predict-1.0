@@ -53,6 +53,8 @@
   .ch,.rd,.box,.c2,.tw{background:var(--panel);border:1px solid var(--line);border-radius:10px}
   .c2{padding:9px 12px;min-width:150px;flex:0 0 auto}
   .c2 small{display:block;color:var(--muted);font-size:.66rem;letter-spacing:.07em;text-transform:uppercase;margin-bottom:4px}.c2 b{font-size:.94rem;font-weight:600}
+  #fngN{font-size:.7rem;color:var(--muted);margin-top:5px;line-height:1.45;width:240px;white-space:normal}
+  #fngN a{color:var(--gold)}
   .rd{padding:12px 14px;margin:8px 0}
   .rdh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .chip{padding:3px 11px;border-radius:999px;font-size:.74rem;font-weight:600;background:var(--panel2);color:var(--text);border:1px solid var(--line)}
@@ -381,7 +383,7 @@
   <div class="sgt">
     <p><b>Força com volume (sinal).</b> Dispara na vela fechada em que o RSI passa de 70 com volume de pelo menos 1,5× a média das últimas 20 velas, ou em que o preço rompe a máxima das 20 velas anteriores com volume de pelo menos 2× a média. Plano: entrada na abertura da vela seguinte, stop em 1,5× o ATR e alvo em 3× o ATR, um retorno de 1 para 2.</p>
     <p><b>Histórico do sinal.</b> A regra foi estudada no gráfico diário de criptomoedas, em dezenas de moedas, ao longo de vários anos. O resultado acompanha o ciclo do mercado: os melhores períodos foram os de tendência de alta. Em outros tempos gráficos, como 4h e 1h, o padrão não mostrou resultado consistente nos testes. Em moedas e commodities a mesma regra ainda não foi estudada.</p>
-    <p><b>Plano pela Fibonacci.</b> Para cada ativo, o painel identifica o último movimento relevante do gráfico diário e calcula a entrada pela retração de 0,618 (ou o preço atual, quando ele já está na zona de compra), o stop logo abaixo do início do movimento e o alvo no topo anterior. É uma sugestão de plano de operação e não é o mesmo que o Sinal. A ordem da lista considera o potencial até o alvo, o retorno por risco e a situação do preço.</p>
+    <p><b>Plano pela Fibonacci.</b> Para cada ativo, o painel identifica o último movimento relevante do gráfico diário, incluindo a vela atual, e recalcula o plano a cada minuto. Se o movimento foi de alta, o plano é de compra: entrada pela retração de 0,618 (ou o preço atual, quando ele já está na zona de compra), stop logo abaixo do início do movimento e alvo no topo anterior. Se foi de queda, o plano é de venda: entrada no repique da retração de 0,618, stop acima do início do movimento e alvo no fundo anterior. Planos com retorno por risco abaixo de 1 para 1 não são exibidos. É uma sugestão de plano de operação e não é o mesmo que o Sinal. A ordem da lista considera o potencial até o alvo, o retorno por risco e a situação do preço.</p>
     <p><b>Experimentais.</b> Tendência e Alerta de queda estão em observação e ficam desligados por padrão (botão Experimentais).</p>
     <p>Toda operação envolve risco de perda. Use sempre stop e um tamanho de posição que você possa perder.</p>
   </div>
@@ -856,9 +858,12 @@ function renderReading(){
 /* ---------- cartões ---------- */
 function loadFng(){
   const nomes={"Extreme Fear":"Medo extremo","Fear":"Medo","Neutral":"Neutro","Greed":"Ganância","Extreme Greed":"Ganância extrema"};
-  j("https://api.alternative.me/fng/?limit=1").then(d=>{
-    const x=d.data[0]; fngV=+x.value; $("fng").textContent=x.value+" · "+(nomes[x.value_classification]||x.value_classification);
+  j("https://api.alternative.me/fng/?limit=2").then(d=>{
+    const x=d.data[0], y=d.data[1]; fngV=+x.value; $("fng").textContent=x.value+" · "+(nomes[x.value_classification]||x.value_classification);
     $("fng").className=+x.value<=35?"down":(+x.value>=65?"up":""); renderReading();
+    const box=$("fng").parentNode; let s=$("fngN");
+    if(!s){ s=document.createElement("div"); s.id="fngN"; box.appendChild(s); }
+    s.innerHTML='Fonte: Alternative.me, atualiza 1× por dia (21h de Brasília)'+(y?' · ontem: '+y.value:'')+' · o <a href="https://coinmarketcap.com/charts/fear-and-greed-index/" target="_blank" rel="noopener">índice da CoinMarketCap</a> é outro e muda ao longo do dia';
   }).catch(()=>{ fngV=null; $("fng").textContent="indisponível"; });
 }
 function loadInfo(sym){
@@ -1035,36 +1040,47 @@ function cleanDesc(s){
   return s;
 }
 
-/* plano de operação por ativo (gráfico diário) */
-const WGT={"Entrada agora":1,"Na zona de compra":.8,"Aguardando recuo":.7,"Em máxima (continuação)":.7,"Aguardando rompimento":.5,"Reversão (aguardando rompimento)":.4};
-const STCLS={"Entrada agora":"up","Na zona de compra":"up","Reversão (aguardando rompimento)":"warn"};
+/* plano de operação por ativo (gráfico diário): compra em alta, venda em queda, recalculado a cada minuto */
+const WGT={"Entrada agora":1,"Na zona de compra":.8,"Aguardando recuo":.7,"Em máxima (continuação)":.7,"Aguardando rompimento":.5,
+ "Venda agora":1,"Na zona de venda":.8,"Aguardando repique (venda)":.7,"Em mínima (continuação)":.7,"Aguardando queda (venda)":.5};
+const STCLS={"Entrada agora":"up","Na zona de compra":"up","Venda agora":"down","Na zona de venda":"down","Aguardando repique (venda)":"down","Em mínima (continuação)":"down","Aguardando queda (venda)":"down"};
 function planFromKlines(k){
   if(!Array.isArray(k)||k.length<80) return null;
+  const mk2=x=>({time:Math.floor(x[0]/1000),open:+x[1],high:+x[2],low:+x[3],close:+x[4],vol:+x[5]});
   const forming=+k[k.length-1][6]>Date.now(), cl=forming?k.slice(0,-1):k, n=cl.length-1, px=+k[k.length-1][4];
-  const cs=cl.map(x=>({time:Math.floor(x[0]/1000),open:+x[1],high:+x[2],low:+x[3],close:+x[4],vol:+x[5]}));
+  const cs=cl.map(mk2), live2=k.map(mk2);
   const c=cs.map(x=>x.close), v=cs.map(x=>x.vol);
   const R=rsi(c,14), m=macd(c), o=obv(c,v), e200=ema(c,200), st=stochrsi(c), at=atrC(cs,14);
   let va=0,hh=-Infinity; for(let q=n-20;q<n;q++){ va+=v[q]; if(cs[q].high>hh) hh=cs[q].high; } va/=20;
   const vx=v[n]/va, A=R[n]>70&&vx>1.5, B=c[n]>hh&&vx>2;
-  const turn=R[n]>R[n-1]&&(m.hist[n]>m.hist[n-1]||(st.k[n]!=null&&st.d[n]!=null&&st.k[n]>st.d[n]));
-  const base=Math.max(0,n-200), sl=cs.slice(base), z=zigzag(sl,3*at), all=z.pts.concat([{i:z.i,p:z.p}]);
+  const kOk=st.k[n]!=null&&st.d[n]!=null;
+  const turnUp=R[n]>R[n-1]&&(m.hist[n]>m.hist[n-1]||(kOk&&st.k[n]>st.d[n]));
+  const turnDn=R[n]<R[n-1]&&(m.hist[n]<m.hist[n-1]||(kOk&&st.k[n]<st.d[n]));
+  const nb=live2.length-1, base=Math.max(0,nb-200), sl=live2.slice(base), z=zigzag(sl,3*at), all=z.pts.concat([{i:z.i,p:z.p}]);
   let leg=null;
   if(all.length>=2){ let a=all[all.length-2], b=all[all.length-1];
     if(all.length>=3){ const a0=all[all.length-3]; if(Math.abs(b.p-a.p)<Math.abs(a.p-a0.p)){ b=a; a=a0; } }
     leg={S:a.p,E:b.p}; }
-  const rd=(en,sp,tg,status,kind)=>{ const risk=(en-sp)/en*100, rew=(tg-en)/en*100; if(!(risk>0&&rew>0)) return null; return {entry:en,stop:sp,tgt:tg,status:status,kind:kind,rew:rew,risk:risk,rr:rew/risk}; };
+  const rd=(side,en,sp,tg,status,kind)=>{
+    const buy=side==="compra", risk=(buy?en-sp:sp-en)/en*100, rew=(buy?tg-en:en-tg)/en*100;
+    if(!(risk>0&&rew>0)||rew/risk<1) return null;
+    return {side:side,entry:en,stop:sp,tgt:tg,status:status,kind:kind,rew:rew,risk:risk,rr:rew/risk};
+  };
   let plan=null, fib=null;
   if(leg&&leg.E>leg.S){
-    const Rg=leg.E-leg.S, r382=leg.E-0.382*Rg, r5=leg.E-0.5*Rg, r618=leg.E-0.618*Rg, r786=leg.E-0.786*Rg, sp=leg.S-0.2*at;
-    fib={up:true,S:leg.S,E:leg.E,l:[["0,382",r382],["0,5",r5],["0,618",r618],["0,786",r786]],ext:leg.S+1.272*Rg};
-    if(px>leg.E) plan=rd(px,Math.max(sp,px-2*at),Math.max(leg.S+1.618*Rg,px+3*at),"Em máxima (continuação)","cont");
-    else if(px>r382) plan=rd(r618,sp,leg.E,"Aguardando recuo","pull");
-    else if(px>=r786) plan=rd(px,sp,leg.E,turn?"Entrada agora":"Na zona de compra","zone");
-    else plan=rd(r618,sp,leg.E,"Aguardando rompimento","brk");
+    const Rg=leg.E-leg.S, L2=f=>leg.E-f*Rg, sp=leg.S-0.2*at;
+    fib={up:true,S:leg.S,E:leg.E,l:[["0,382",L2(.382)],["0,5",L2(.5)],["0,618",L2(.618)],["0,786",L2(.786)]],ext:leg.S+1.272*Rg};
+    if(px>=leg.E-0.1*Rg) plan=rd("compra",px,Math.max(sp,px-2*at),Math.max(leg.S+1.618*Rg,px+3*at),"Em máxima (continuação)","cont");
+    else if(px>L2(.382)) plan=rd("compra",L2(.618),sp,leg.E,"Aguardando recuo","pull");
+    else if(px>=L2(.786)) plan=rd("compra",px,sp,leg.E,turnUp?"Entrada agora":"Na zona de compra","zone");
+    else plan=rd("compra",L2(.618),sp,leg.E,"Aguardando rompimento","brk");
   } else if(leg){
-    const Rg=leg.S-leg.E, u382=leg.E+0.382*Rg, u618=leg.E+0.618*Rg, sp=leg.E-0.2*at, en=Math.max(px,u382);
-    fib={up:false,S:leg.S,E:leg.E,l:[["0,382",u382],["0,618",u618]]};
-    plan=rd(en,sp,Math.max(u618,en+2*at),"Reversão (aguardando rompimento)","rev");
+    const Rg=leg.S-leg.E, U=f=>leg.E+f*Rg, sp=leg.S+0.2*at;
+    fib={up:false,S:leg.S,E:leg.E,l:[["0,382",U(.382)],["0,5",U(.5)],["0,618",U(.618)],["0,786",U(.786)]]};
+    if(px<=leg.E+0.1*Rg) plan=rd("venda",px,Math.min(sp,px+2*at),Math.min(leg.S-1.618*Rg,px-3*at),"Em mínima (continuação)","contS");
+    else if(px<U(.382)) plan=rd("venda",U(.618),sp,leg.E,"Aguardando repique (venda)","pullS");
+    else if(px<=U(.786)) plan=rd("venda",px,sp,leg.E,turnDn?"Venda agora":"Na zona de venda","zoneS");
+    else plan=rd("venda",U(.618),sp,leg.E,"Aguardando queda (venda)","brkS");
   }
   const sp2=A||B?{entry:px,stop:px-1.5*at,tgt:px+3*at,status:"Sinal",kind:"sig",rew:3*at/px*100,risk:1.5*at/px*100,rr:2}:null;
   const ind=[];
@@ -1073,7 +1089,7 @@ function planFromKlines(k){
   ind.push(m.hist[n]>0?"MACD positivo.":"MACD negativo.");
   ind.push(o[n]>o[n-10]?"OBV subindo: dinheiro entrando.":"OBV caindo: dinheiro saindo.");
   ind.push("Volume da última vela diária: "+nf(vx,1)+"× a média.");
-  return {px:px,rsi:R[n],vx:vx,A:A,B:B,plan:plan,sp:sp2,fib:fib,turn:turn,ind:ind};
+  return {px:px,rsi:R[n],vx:vx,A:A,B:B,plan:plan,sp:sp2,fib:fib,turn:turnUp,turnDn:turnDn,ind:ind};
 }
 function planWhy(P){
   const p=P.plan, f=P.fib; if(!p||!f) return "";
@@ -1082,8 +1098,11 @@ function planWhy(P){
     case "pull": return "Compra em recuo (ordem limite) na retração de 0,618 da Fibonacci do último movimento de alta, de "+a+" a "+b+". Stop logo abaixo do início do movimento e alvo no topo anterior.";
     case "zone": return "O preço está na zona de compra da Fibonacci (entre as retrações de 0,382 e 0,786) do último movimento de alta, de "+a+" a "+b+". "+(P.turn?"O momento já está virando para cima. ":"Vale esperar o momento virar para cima. ")+"Stop abaixo do início do movimento e alvo no topo anterior.";
     case "brk": return "O preço recuou além da retração de 0,786 do movimento de "+a+" a "+b+". A entrada só vale se ele retomar a 0,618 (ordem de compra no rompimento), com stop abaixo do início do movimento e alvo no topo anterior.";
-    case "cont": return "O preço está acima da máxima do último movimento ("+b+"): continuação de alta. Stop de 2× o ATR e alvo na extensão 1,618 da Fibonacci ou 3× o ATR, o que for maior.";
-    default: return "O último movimento foi de queda, de "+a+" a "+b+". Plano de reversão: compra no rompimento da retração de 0,382, alvo na retração de 0,618 e stop abaixo do fundo.";
+    case "cont": return "O preço está perto da máxima do último movimento ("+b+"): continuação de alta. Stop de 2× o ATR e alvo na extensão 1,618 da Fibonacci ou 3× o ATR, o que for maior.";
+    case "pullS": return "Venda em repique (ordem limite) na retração de 0,618 da Fibonacci do último movimento de queda, de "+a+" a "+b+". Stop logo acima do início do movimento e alvo no fundo anterior.";
+    case "zoneS": return "O preço está na zona de venda da Fibonacci (entre as retrações de 0,382 e 0,786) do último movimento de queda, de "+a+" a "+b+". "+(P.turnDn?"O momento já está virando para baixo. ":"Vale esperar o momento virar para baixo. ")+"Stop acima do início do movimento e alvo no fundo anterior.";
+    case "brkS": return "O preço subiu além da retração de 0,786 do movimento de queda de "+a+" a "+b+". A venda só vale se ele perder a 0,618 (ordem de venda no rompimento para baixo), com stop acima do início do movimento e alvo no fundo anterior.";
+    default: return "O preço está perto do fundo do último movimento ("+b+"): continuação de queda. Stop de 2× o ATR e alvo na extensão 1,618 da Fibonacci ou 3× o ATR, o que for maior.";
   }
 }
 
@@ -1101,7 +1120,8 @@ async function fetchDetail(id){
   if(!r.ok) throw new Error("HTTP "+r.status); return r.json();
 }
 function planBlock(title,p,why,extra){
-  return '<div class="box"><div class="rdh"><b>'+title+'</b><span class="chip '+(STCLS[p.status]||"")+'">'+esc(p.status)+'</span></div><div class="sgt">'+
+  const lado=p.side==="venda"?" · venda":(p.side==="compra"?" · compra":"");
+  return '<div class="box"><div class="rdh"><b>'+title+lado+'</b><span class="chip '+(STCLS[p.status]||"")+'">'+esc(p.status)+'</span></div><div class="sgt">'+
     '<p>Entrada <b>'+fmt(p.entry)+'</b> · Stop <b>'+fmt(p.stop)+'</b> (-'+nf(p.risk,1)+'%) · Alvo <b>'+fmt(p.tgt)+'</b> (+'+nf(p.rew,1)+'%) · Retorno 1:'+nf(p.rr,1)+'</p>'+
     (why?'<p>'+why+'</p>':'')+(extra||"")+'</div></div>';
 }
@@ -1133,7 +1153,7 @@ function renderProject(S,target,inline){
         const f=P.fib; let extra="";
         if(f) extra='<p>Fibonacci do último movimento ('+(f.up?"alta":"queda")+', de '+fmt(f.S)+' a '+fmt(f.E)+'): '+f.l.map(x=>'retração '+x[0]+' em '+fmt(x[1])).join(" · ")+(f.up?' · extensão 1,272 em '+fmt(f.ext):"")+'.</p>';
         h.push(planBlock("Plano pela Fibonacci",P.plan,planWhy(P),extra));
-      } else h.push('<div class="box"><b>Plano pela Fibonacci</b><p style="margin-top:6px">Sem plano válido agora: ainda não há um movimento relevante ou o preço não deixa uma relação de retorno por risco favorável.</p></div>');
+      } else h.push('<div class="box"><b>Plano pela Fibonacci</b><p style="margin-top:6px">Sem plano válido agora: ainda não há um movimento relevante ou o retorno por risco não compensa (abaixo de 1 para 1).</p></div>');
       h.push('<div class="box"><b>Leitura dos indicadores (1D)</b><div class="sgt"><ul class="sgl">'+P.ind.map(x=>'<li>'+x+'</li>').join("")+'</ul></div></div>');
     }
   } else h.push('<div class="box"><b>Indicadores</b><p style="margin-top:6px">Este projeto não tem par USDT na Binance, então o painel não consegue aplicar os indicadores nele.</p></div>');
@@ -1168,168 +1188,5 @@ function renderProjSummary(){
   else if(!S.bin) line="Sem par USDT na Binance: sem gráfico nem indicadores.";
   else if(!P) line="Calculando o plano...";
   else if(P.none) line="Plano indisponível agora.";
-  else if(p) line='Entrada <b>'+fmt(p.entry)+'</b> · Stop <b>'+fmt(p.stop)+'</b> · Alvo <b>'+fmt(p.tgt)+'</b> · +'+nf(p.rew,1)+'% · 1:'+nf(p.rr,1);
-  else line="Sem plano válido agora.";
-  $("pjline").innerHTML=line+' <span class="mut">· toque para ver o ativo</span>';
-}
-function projSet(key){
-  if(PJ.base===key) return;
-  const my=++PJ.tok, S={base:key,ready:false,bin:null,cg:null,det:null,plan:null,err:null,asset:ASSETREG[key]||null};
-  PJ.base=key; PJ.S=S; PJ.loaded=false;
-  $("projbox").open=false; $("pjbody").innerHTML=""; renderProjSummary();
-  const pre=S.asset?Promise.resolve():Promise.all([loadBin(),withTO(loadCG(),4000)]);
-  pre.then(()=>{
-    if(PJ.tok!==my) return;
-    S.ready=true;
-    if(S.asset){ const a=S.asset; S.bin={sym:a.sym,px:a.px,chg:a.chg,kind:a.kind}; }
-    else { S.bin=(BIN&&BIN[key])||null; S.cg=CGMAP[key]||null; }
-    renderProjSummary();
-    if(S.bin) return j(klUrl(S.bin.sym,"1d",250,S.bin.kind||"spot")).then(k=>{ if(PJ.tok!==my) return; S.plan=planFromKlines(k)||{none:true}; });
-  }).catch(()=>{ if(PJ.tok===my){ S.ready=true; S.plan={none:true}; } }).then(()=>{
-    if(PJ.tok!==my) return; renderProjSummary(); if($("projbox").open) renderProject(S,$("pjbody"),true);
-  });
-}
-async function projLoadDetail(){
-  const S=PJ.S, my=PJ.tok; if(!S||PJ.loaded||S.asset) return; PJ.loaded=true; S.err=null;
-  try{
-    const id=await resolveId(S.base,pjHint[S.base]); if(!id) throw new Error("sem id");
-    const d=await fetchDetail(id); if(PJ.tok!==my) return;
-    S.det=d; if(!S.cg) S.cg={id:id,s:S.base,n:d.name,img:d.image&&(d.image.small||d.image.thumb),rk:d.market_cap_rank};
-  }catch(e){ if(PJ.tok!==my) return; S.err="Não foi possível carregar as informações do projeto agora."; PJ.loaded=false; }
-  renderProjSummary(); if($("projbox").open) renderProject(S,$("pjbody"),true);
-}
-$("projbox").addEventListener("toggle",()=>{
-  const S=PJ.S; if(!S||!$("projbox").open) return;
-  renderProject(S,$("pjbody"),true); if(!PJ.loaded&&!S.det&&!S.asset) projLoadDetail();
-});
-
-/* abrir um ativo: gráfico primeiro; cripto sem par na Binance abre só a ficha */
-async function openProject(key,idHint){
-  if(idHint) pjHint[key]=idHint;
-  await withTO(loadAssets().catch(()=>({})),6000);
-  const a=ASSETREG[key];
-  if(a){ show("chart"); window.scrollTo(0,0); load(a.sym,"1d"); return; }
-  await Promise.all([loadBin(),withTO(loadCG(),4000)]);
-  const b=BIN&&BIN[key];
-  if(b){ show("chart"); window.scrollTo(0,0); load(b.sym,"1d"); }
-  else openSheetOnly(key,idHint);
-}
-async function openSheetOnly(base,idHint){
-  const my=++shTok, sh=$("sheet");
-  sh.classList.add("open"); document.body.style.overflow="hidden"; sh.scrollTop=0;
-  const S={base:base,ready:true,bin:null,cg:CGMAP[base]||null,det:null,plan:null,err:null,asset:null};
-  renderProject(S,$("shbody"),false);
-  try{
-    const id=await resolveId(base,idHint||(S.cg&&S.cg.id)); if(!id) throw new Error("sem id");
-    const d=await fetchDetail(id); if(my!==shTok) return;
-    S.det=d; if(!S.cg) S.cg={id:id,s:base,n:d.name,img:d.image&&(d.image.small||d.image.thumb),rk:d.market_cap_rank};
-  }catch(e){ if(my!==shTok) return; S.err="Não foi possível carregar as informações do projeto agora."; }
-  if(my===shTok) renderProject(S,$("shbody"),false);
-}
-function closeSheet(){ shTok++; $("sheet").classList.remove("open"); document.body.style.overflow=""; }
-$("shx").onclick=closeSheet;
-
-/* ---------- busca de ativos ---------- */
-let qT=null;
-$("q").addEventListener("input",()=>{ clearTimeout(qT); qT=setTimeout(doSearch,250); });
-async function doSearch(){
-  const q=$("q").value.trim().toLowerCase(), box=$("qres");
-  if(q.length<2){ box.innerHTML=""; return; }
-  await Promise.all([loadBin(),withTO(loadCG(),4000),withTO(loadAssets().catch(()=>({})),4000)]);
-  if($("q").value.trim().toLowerCase()!==q) return;
-  const out=[], seen={};
-  Object.keys(ASSETREG).forEach(k=>{ const a=ASSETREG[k], t=(a.name+" "+a.label+" "+a.sym+" "+(a.alias||"")).toLowerCase();
-    if(out.length<10&&t.includes(q)) out.push({asset:k,b:a.label,n:a.name,ico:a.ico,tag:a.cat==="comm"?"Commodity":"Moeda"}); });
-  CGM.forEach(m=>{ if(out.length>=10||seen[m.s]) return; const sl=m.s.toLowerCase();
-    if(sl===q||sl.startsWith(q)||m.n.toLowerCase().includes(q)){ if(BIN&&BIN[m.s]){ seen[m.s]=1; out.push({b:m.s,n:m.n,rk:m.rk,bin:true}); } } });
-  Object.keys(BIN||{}).forEach(b=>{ if(out.length<10&&!seen[b]&&b.toLowerCase().startsWith(q)){ seen[b]=1; out.push({b:b,n:b,rk:null,bin:true}); } });
-  if(!out.length){
-    try{ const r=await fetchT(CG+"/search?query="+encodeURIComponent(q),8000), d=await r.json();
-      (d.coins||[]).slice(0,6).forEach(c=>{ const b=(c.symbol||"").toUpperCase(); out.push({b:b,n:c.name,rk:c.market_cap_rank,bin:!!(BIN&&BIN[b]),id:c.id,img:c.thumb}); }); }catch(e){}
-  }
-  box.innerHTML=out.length?out.map(o=>'<div class="it" data-b="'+esc(o.asset||o.b)+'" data-id="'+esc(o.id||"")+'">'+(o.asset?logoI(o.ico,30):logo(o.b,30,o.img))+'<div><b>'+esc(o.n)+'</b> <span class="mut">'+esc(o.b)+(o.rk?' · #'+o.rk:'')+'</span></div><small class="mut">'+(o.asset?o.tag:(o.bin?'Binance':'sem par na Binance'))+'</small></div>').join(""):'<div class="why" style="padding:10px 4px">Nenhum ativo encontrado.</div>';
-}
-$("qres").addEventListener("click",e=>{ const it=e.target.closest(".it"); if(!it) return; $("qres").innerHTML=""; $("q").value=""; openProject(it.dataset.b,it.dataset.id||null); });
-
-/* ---------- oportunidades 1D (criptomoedas, moedas e commodities) ---------- */
-const CATN={cripto:"criptomoedas",moedas:"moedas",comm:"commodities"};
-let cat="cripto", lists={cripto:[],moedas:[],comm:[]}, flt="all";
-const sigName=a=>a.A&&a.B?"RSI + rompimento":a.B?"Rompimento 20d + volume 2×":"RSI > 70 + volume 1,5×";
-const rowLogo=(a,sz)=>a.ico?logoI(a.ico,sz):logo(a.base,sz);
-function nameOf(a){ return a.name||(CGMAP[a.base]?CGMAP[a.base].n:""); }
-function tagHtml(a){
-  return (a.A||a.B)?'<span class="tag t1">Sinal · '+sigName(a)+'</span>':(a.plan?'<span class="tag tp">'+esc(a.plan.status)+'</span>':'<span class="mut">—</span>');
-}
-function rowHtml(a){
-  const p=a.sp||a.plan;
-  return '<tr class="r" data-b="'+esc(a.key)+'"><td><div class="pj">'+rowLogo(a,32)+'<div class="pjn"><b>'+esc(a.base)+'</b><small class="mut">'+esc(nameOf(a))+'</small></div></div></td>'+
-    '<td>'+fmt(a.px)+'</td><td class="'+(a.chg>=0?"up":"down")+'">'+nf(a.chg,2)+'%</td><td>'+a.rsi.toFixed(0)+'</td><td>'+tagHtml(a)+'</td>'+
-    (p?'<td>'+fmt(p.entry)+'</td><td class="down">'+fmt(p.stop)+'</td><td class="up">'+fmt(p.tgt)+'</td><td class="up">+'+nf(p.rew,1)+'%</td><td>1:'+nf(p.rr,1)+'</td>':'<td colspan="5" class="mut">Sem plano válido agora</td>')+'</tr>';
-}
-function cardHtml(a){
-  const p=a.sp||a.plan;
-  const cell=(l,v,c)=>'<div><small>'+l+'</small><b class="'+(c||"")+'">'+v+'</b></div>';
-  return '<div class="pc" data-b="'+esc(a.key)+'"><div class="t1r">'+rowLogo(a,38)+'<div class="pjn"><b>'+esc(a.base)+'</b><small class="mut">'+esc(nameOf(a))+'</small></div>'+
-    '<div class="pxr"><b>'+fmt(a.px)+'</b><span class="'+(a.chg>=0?"up":"down")+'">'+(a.chg>=0?"+":"")+nf(a.chg,2)+'%</span></div></div>'+
-    '<div class="st">'+(p?tagHtml(a):'<span class="mut">Sem plano válido agora</span>')+'</div>'+
-    (p?'<div class="gr">'+cell("Entrada",fmt(p.entry))+cell("Stop",fmt(p.stop),"down")+cell("Alvo",fmt(p.tgt),"up")+cell("Potencial","+"+nf(p.rew,1)+"%","up")+cell("Retorno/risco","1:"+nf(p.rr,1))+cell("RSI",a.rsi.toFixed(0))+'</div>':'')+'</div>';
-}
-function renderR(){
-  const list=(lists[cat]||[]).filter(a=>flt==="all"||a.A||a.B);
-  if(!list.length){
-    const m=flt==="sig"?"Nenhum ativo com sinal agora nesta categoria. O sinal aparece só em alguns dias.":"Nenhum ativo disponível nesta categoria agora.";
-    $("tb").innerHTML='<tr><td colspan="10" class="why">'+m+'</td></tr>'; $("rcards").innerHTML='<div class="box">'+m+'</div>'; return;
-  }
-  $("tb").innerHTML=list.map(rowHtml).join(""); $("rcards").innerHTML=list.map(cardHtml).join("");
-}
-async function rank(){
-  const c=cat, msg=$("msg"); msg.textContent="Analisando "+CATN[c]+" (1D)...";
-  try{
-    let items=[];
-    if(c==="cripto"){
-      const b=await loadBin(); await withTO(loadCG(),4000);
-      items=Object.keys(b).filter(x=>x!=="BTC").map(x=>({key:x,base:x,name:"",ico:"",sym:b[x].sym,kind:"spot",px:b[x].px,chg:b[x].chg,qv:b[x].qv})).sort((x,y)=>y.qv-x.qv).slice(0,50);
-    } else {
-      const A=await loadAssets();
-      items=Object.keys(A).map(k=>A[k]).filter(a=>a.cat===c).map(a=>({key:a.key,base:a.label,name:a.name,ico:a.ico,sym:a.sym,kind:a.kind,px:a.px,chg:a.chg,qv:a.qv}));
-    }
-    if(!items.length){ lists[c]=[]; if(c===cat){ renderR(); msg.textContent="Nenhum ativo desta categoria está disponível agora."; } return; }
-    const rows=await Promise.all(items.map(t=>j(klUrl(t.sym,"1d",250,t.kind)).then(k=>{
-      const P=planFromKlines(k); if(!P) return null;
-      const use=P.sp||P.plan, w=P.sp?1:(P.plan?(WGT[P.plan.status]||.5):0);
-      const score=(P.sp?1000+(P.A&&P.B?500:0):0)+(use?use.rew*w*Math.min(use.rr,3)/3:0);
-      return Object.assign({},t,{rsi:P.rsi,vx:P.vx,A:P.A,B:P.B,plan:P.plan,sp:P.sp,score:score});
-    }).catch(()=>null)));
-    lists[c]=rows.filter(Boolean).sort((x,y)=>y.score-x.score||y.qv-x.qv);
-    if(c===cat){ renderR(); msg.textContent="Atualizado às "+new Date().toLocaleTimeString("pt-BR")+" · toque num ativo para abrir o gráfico"; }
-    if(c==="cripto") loadCG().then(()=>{ if(cat==="cripto") renderR(); });
-  }catch(e){ msg.textContent="Não foi possível carregar. Verifique a internet."; }
-}
-$("tb").addEventListener("click",e=>{ const tr=e.target.closest("tr.r"); if(tr) openProject(tr.dataset.b,null); });
-$("rcards").addEventListener("click",e=>{ const c=e.target.closest(".pc"); if(c) openProject(c.dataset.b,null); });
-$("flt").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; flt=b.dataset.f;
-  document.querySelectorAll("#flt button").forEach(x=>x.classList.toggle("on",x===b)); renderR(); });
-$("cats").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; cat=b.dataset.c;
-  document.querySelectorAll("#cats button").forEach(x=>x.classList.toggle("on",x===b));
-  $("qres").innerHTML=""; renderR(); if(!lists[cat].length) rank(); });
-$("re").onclick=()=>{ RAW=null; BIN=null; ASSETS=null; rank(); };
-
-function show(v){
-  if(v!=="chart"&&fsOn) setFs(false);
-  ["chart","rank","macro","op"].forEach(id=>$(id).classList.toggle("act",id===v));
-  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
-  if(v==="chart"){ resizeAll(); setTimeout(resizeAll,60); }
-  if(v==="rank"&&!lists[cat].length) rank();
-  if(v==="macro") initMacro();
-  if(v==="op") initOp();
-}
-$("tabs").addEventListener("click",e=>{ const b=e.target.closest("button"); if(b) show(b.dataset.v); });
-
-setInterval(()=>{ if($("rank").classList.contains("act")){ RAW=null; BIN=null; ASSETS=null; rank(); } },900000);
-setInterval(()=>{ if($("chart").classList.contains("act")){ loadInfo(symbol); loadBook(symbol); } },60000);
-setInterval(loadFng,1800000);
-
-resizeAll(); loadFng(); load("BTCUSDT","1h"); rank();
-</script>
-</body>
-</html>
+  else if(p) line=(p.side==="venda"?"Venda · ":(p.side==="compra"?"Compra · ":""))+'Entrada <b>'+fmt(p.entry)+'</b> · Stop <b>'+fmt(p.stop)+'</b> · Alvo <b>'+fmt(p.tgt)+'</b> · +'+nf(p.rew,1)+'% · 1:'+nf(p.rr,1);
+  else line="Sem pl
